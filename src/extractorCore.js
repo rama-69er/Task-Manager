@@ -4,7 +4,7 @@
  */
 
 export const GOOGLE_CLIENT_ID =
-  '17007563140-32kfnkc7e1trf6sp8ats6gf7q6lcf32r.apps.googleusercontent.com';
+  '622873108980-99tl9c5jchblkv4u76fcme19fkpt7jqp.apps.googleusercontent.com';
 
 export const GOOGLE_DOC_ID = '1KHKbv7KbC7oJO90zfOoTkTdOKl1if0nfkIpcTV_o7l4';
 
