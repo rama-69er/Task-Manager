@@ -18,6 +18,13 @@ import {
   getGoogleDocumentEndIndex,
   getStatusVariant,
 } from './extractorCore.js';
+import {
+  TOKEN_EXPIRY_BUFFER_MS,
+  computeTokenExpiry,
+  formatFirebaseAuthError,
+  isAccessTokenValid,
+  isGoogleAuthErrorStatus,
+} from './authHelpers.js';
 
 test('preserves exact legacy Google OAuth Client ID, Master Doc ID, and scopes', () => {
   assert.equal(
@@ -55,19 +62,26 @@ test('findHeaderIndex and calculateTaskTime handle normalized headers and numeri
   assert.equal(calculateTaskTime(tasks, 'actualTime'), 65.5);
 });
 
-test('generateEmailHtml and generateEmailText retain numbering, employee name, Total Tasks, and Total Actual Time', () => {
+test('generateEmailHtml and generateEmailText omit serial numbering, retain duplicates and school names, preserve formatting, and escape XSS', () => {
   const tasks = [
     {
-      ticketId: 'NR-101',
+      ticketId: 'EDU 628967',
       description: 'Fixed checkout webhook retries',
       actualTime: '40',
-      status: 'Done',
+      status: 'Closed',
       category: 'today',
     },
     {
-      ticketId: 'NR-102',
-      description: 'Updated DNS records <script>alert(1)</script>',
+      ticketId: 'EDU 628967',
+      description: 'Fixed checkout webhook retries',
       actualTime: '20',
+      status: 'Closed',
+      category: 'today',
+    },
+    {
+      ticketId: 'Prince Public School Budh Vihar',
+      description: 'Updated form <script>alert(1)</script>',
+      actualTime: '30',
       status: 'In Progress',
       category: 'adhoc',
     },
@@ -75,17 +89,22 @@ test('generateEmailHtml and generateEmailText retain numbering, employee name, T
 
   const html = generateEmailHtml('Ramanand Dubey', tasks);
   assert.ok(html.includes("<strong>RAMANAND DUBEY's Task</strong>"));
-  assert.ok(html.includes('<strong>1- NR-101:</strong> Fixed checkout webhook retries'));
-  assert.ok(html.includes('<strong>Time:</strong> 40min, <strong>Status:</strong> Done.'));
-  assert.ok(html.includes('<strong>Total Tasks:</strong> 2'));
-  assert.ok(html.includes('<strong>Total Actual Time:</strong> 60 min'));
+  assert.ok(html.includes('<strong>EDU 628967:</strong> Fixed checkout webhook retries'));
+  assert.ok(html.includes('<strong>Prince Public School Budh Vihar:</strong> Updated form'));
+  assert.ok(html.includes('<strong>Time:</strong> 40min, <strong>Status:</strong> Closed.'));
+  assert.ok(html.includes('<strong>Total Tasks:</strong> 3'));
+  assert.ok(html.includes('<strong>Total Actual Time:</strong> 90 min'));
+  assert.equal((html.match(/<strong>EDU 628967:<\/strong>/g) || []).length, 2);
+  assert.ok(!/<strong>\d+-\s/.test(html));
   assert.ok(!html.includes('<script>'));
 
   const text = generateEmailText('Ramanand Dubey', tasks);
   assert.ok(text.startsWith("RAMANAND DUBEY's Task\n\n"));
-  assert.ok(text.includes('1- NR-101: Fixed checkout webhook retries - Time: 40min, Status: Done.'));
-  assert.ok(text.includes('Total Tasks: 2'));
-  assert.ok(text.includes('Total Actual Time: 60 min'));
+  assert.ok(text.includes('EDU 628967: Fixed checkout webhook retries - Time: 40min, Status: Closed.'));
+  assert.ok(text.includes('Prince Public School Budh Vihar: Updated form'));
+  assert.ok(!/^\d+-\s/m.test(text));
+  assert.ok(text.includes('Total Tasks: 3'));
+  assert.ok(text.includes('Total Actual Time: 90 min'));
 });
 
 test('generateGoogleDocText and buildGoogleDocsBatchUpdateRequests omit numbering & Total Tasks, preserve duplicates, align bold ranges, and end with one blank line', () => {
@@ -140,21 +159,33 @@ test('generateGoogleDocText and buildGoogleDocsBatchUpdateRequests omit numberin
     'Total Actual Time:',
   ]);
 
-  // No serial numbering before any task
   assert.ok(!/^\d+-\s/m.test(docData.text));
-  // No Total Tasks line anywhere
   assert.ok(!docData.text.includes('Total Tasks'));
-  // Retains duplicate EDU 628967 entries in order
   assert.equal((docData.text.match(/EDU 628967:/g) || []).length, 2);
-  // Retains Total Actual Time with exactly one blank line (\n\n) at the end
   assert.ok(docData.text.endsWith('Total Actual Time: 300 min\n\n'));
   assert.ok(!docData.text.endsWith('\n\n\n'));
 
   const requests = buildGoogleDocsBatchUpdateRequests(15, docData);
-  // 1 insertText + 1 unbold reset + 14 bold ranges = 16
   assert.equal(requests.length, 16);
   assert.equal(requests[0].insertText.location.index, 15);
   assert.equal(requests[2].updateTextStyle.range.startIndex, 15);
+});
+
+test('authHelpers validate short-lived OAuth token expiration and map Firebase auth errors', () => {
+  const now = 1_700_000_000_000;
+  const expiresAt = computeTokenExpiry(3600, now);
+  assert.equal(expiresAt, now + 3600 * 1000 - TOKEN_EXPIRY_BUFFER_MS);
+  assert.equal(isAccessTokenValid('tok-123', expiresAt, now + 1000), true);
+  assert.equal(isAccessTokenValid('tok-123', expiresAt, expiresAt), false);
+  assert.equal(isAccessTokenValid('', expiresAt, now), false);
+  assert.equal(isAccessTokenValid(null, expiresAt, now), false);
+
+  assert.equal(isGoogleAuthErrorStatus(401), true);
+  assert.equal(isGoogleAuthErrorStatus(200), false);
+  assert.equal(isGoogleAuthErrorStatus(500), false);
+
+  assert.ok(formatFirebaseAuthError({ code: 'auth/popup-closed-by-user' }).includes('cancelled'));
+  assert.ok(formatFirebaseAuthError({ code: 'auth/unauthorized-domain' }).includes('Authorized domains'));
 });
 
 test('getGoogleDocumentEndIndex supports tabbed and standard Docs payloads', () => {

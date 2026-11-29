@@ -233,14 +233,9 @@ export function extractReportFromDocument(doc) {
 
 export function generateCopiedTaskGroupHtml(tasks) {
   let html = '';
-  tasks.forEach((task, index) => {
+  tasks.forEach((task) => {
     html += '<div style="margin-left:16px;margin-bottom:8px;">';
-    html +=
-      '<strong>' +
-      (index + 1) +
-      '- ' +
-      escapeHtml(task.ticketId) +
-      ':</strong> ';
+    html += '<strong>' + escapeHtml(task.ticketId) + ':</strong> ';
     html += escapeHtml(task.description);
     html +=
       ' - <strong>Time:</strong> ' +
@@ -290,8 +285,8 @@ export function generateEmailHtml(employeeName, tasks) {
 
 export function generateCopiedTaskGroupText(tasks) {
   let text = '';
-  tasks.forEach((task, index) => {
-    text += index + 1 + '- ' + task.ticketId + ': ';
+  tasks.forEach((task) => {
+    text += task.ticketId + ': ';
     text += task.description;
     text +=
       ' - Time: ' +

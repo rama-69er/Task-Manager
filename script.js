@@ -14,17 +14,113 @@ import {
   getGoogleDocumentEndIndex,
   getStatusVariant,
 } from './src/extractorCore.js';
+import {
+  computeTokenExpiry,
+  formatFirebaseAuthError,
+  isAccessTokenValid,
+  isGoogleAuthErrorStatus,
+} from './src/authHelpers.js';
+import {
+  signInWithGoogleFirebase,
+  signOutFirebase,
+  subscribeToPersistentAuth,
+} from './src/firebaseAuth.js';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 $(document).ready(function () {
+  // Persistent Firebase Authentication state (restored via browserLocalPersistence)
+  let authInitialized = false;
+  let firebaseUser = null;
+  let isSigningIn = false;
+
+  // Separate short-lived Google Docs API OAuth access token (strictly in memory)
   let googleTokenClient = null;
   let googleAccessToken = null;
-  let googleUser = null;
+  let googleAccessTokenExpiresAt = 0;
+  let pendingTokenResolve = null;
+  let pendingTokenReject = null;
+
+  // Report UI state
   let currentReport = null;
   let currentCategoryFilter = 'all';
   let isSending = false;
   let toastTimer = null;
+
+  /* ------------------------------------ Persistent Firebase Auth Initialization ------------------------------------ */
+
+  renderAuthState();
+
+  subscribeToPersistentAuth(function (state) {
+    authInitialized = Boolean(state.initialized);
+    firebaseUser = state.user || null;
+
+    if (!firebaseUser) {
+      clearGoogleDocsAccessToken();
+    }
+
+    renderAuthState();
+  });
+
+  function renderAuthState() {
+    if (!authInitialized) {
+      $('#headerAuthLoading').removeClass('hidden');
+      $('#headerSignInBtn').addClass('hidden');
+      $('#headerGoogleStatus').addClass('hidden');
+
+      $('#googleAuthLoading').removeClass('hidden');
+      $('#google-user').addClass('hidden');
+      $('#googleSignIn').addClass('hidden');
+      $('#sendToGoogleDocs').addClass('hidden');
+      setGoogleStatus('Checking sign-in status...');
+      return;
+    }
+
+    $('#headerAuthLoading').addClass('hidden');
+    $('#googleAuthLoading').addClass('hidden');
+
+    if (firebaseUser) {
+      const displayName = firebaseUser.displayName || 'Google Account';
+      const email = firebaseUser.email || '';
+      const initial = (displayName.charAt(0) || email.charAt(0) || 'G').toUpperCase();
+
+      $('#headerSignInBtn').addClass('hidden');
+      $('#headerGoogleEmail').text(email || displayName);
+      $('#headerGoogleStatus').removeClass('hidden');
+
+      $('#googleUserAvatar').text(initial);
+      $('#googleUserName').text(displayName);
+      $('#googleUserEmail').text(email);
+      $('#google-user').removeClass('hidden');
+
+      $('#googleSignIn').addClass('hidden');
+      $('#sendToGoogleDocs').removeClass('hidden');
+
+      if (isAccessTokenValid(googleAccessToken, googleAccessTokenExpiresAt)) {
+        setGoogleStatus('Google account connected. Your report is ready to submit.', 'success');
+      } else {
+        setGoogleStatus(
+          'Signed in as ' +
+            (email || displayName) +
+            '. Click Submit to Google Docs to submit (you will be prompted if Google Docs access needs renewal).',
+          'success'
+        );
+      }
+    } else {
+      $('#headerGoogleStatus').addClass('hidden');
+      $('#headerGoogleEmail').text('');
+      $('#headerSignInBtn').removeClass('hidden').prop('disabled', isSigningIn);
+
+      $('#google-user').addClass('hidden');
+      $('#sendToGoogleDocs')
+        .addClass('hidden')
+        .prop('disabled', false)
+        .html(getSubmitDocsButtonMarkup());
+      resetGoogleSignInButton();
+
+      setGoogleStatus('Sign in with your Google account to submit this report.');
+    }
+  }
 
   /* ------------------------------------ Upload & File Handling ------------------------------------ */
 
@@ -36,8 +132,7 @@ $(document).ready(function () {
   function processSelectedFile(file) {
     clearUploadError();
 
-    // Always reset Google auth state whenever a new report is uploaded or cleared
-    resetGoogleAuthentication();
+    // Preserve persistent Firebase login across uploads — only reset report state
     currentReport = null;
     currentCategoryFilter = 'all';
 
@@ -113,7 +208,6 @@ $(document).ready(function () {
 
   $('#resetFileBtn').on('click', function () {
     $('#fileInput').val('');
-    resetGoogleAuthentication();
     currentReport = null;
     currentCategoryFilter = 'all';
     clearUploadError();
@@ -206,7 +300,6 @@ $(document).ready(function () {
       $('#actions-section').addClass('hidden');
       $('#google-section').addClass('hidden');
       $('#copyHtml').addClass('hidden');
-      $('#copyText').addClass('hidden');
 
       $('#result').html(
         '<div class="no-result">' +
@@ -235,27 +328,24 @@ $(document).ready(function () {
     setActiveFilterTab('all');
     renderTaskTable(report.tasks, 'all');
 
-    // Wire Copy Formatted HTML and Copy Plain Text
+    // Wire Copy Formatted HTML (clean formatted HTML without serial numbering)
     const emailHtml = generateEmailHtml(report.employeeName, report.tasks);
-    const emailText = generateEmailText(report.employeeName, report.tasks);
+    const emailTextCompanion = generateEmailText(report.employeeName, report.tasks);
 
     $('#copyHtml')
       .removeClass('hidden')
       .off('click')
       .on('click', function () {
-        copyRichTextToClipboard(emailHtml, emailText, 'Formatted HTML report copied to clipboard.');
-      });
-
-    $('#copyText')
-      .removeClass('hidden')
-      .off('click')
-      .on('click', function () {
-        copyPlainTextToClipboard(emailText, 'Plain text report copied to clipboard.');
+        copyRichTextToClipboard(
+          emailHtml,
+          emailTextCompanion,
+          'Formatted HTML report copied to clipboard.'
+        );
       });
 
     $('#actions-section').removeClass('hidden');
     $('#google-section').removeClass('hidden');
-    setGoogleStatus('Sign in with your Google account to submit this report.');
+    renderAuthState();
   }
 
   function renderTaskTable(allTasks, filter) {
@@ -369,140 +459,163 @@ $(document).ready(function () {
     });
   }
 
-  /* ------------------------------------ Google Authentication ------------------------------------ */
+  /* ------------------------------------ Firebase Persistent Sign-In & Sign-Out ------------------------------------ */
 
-  $('#googleSignIn').on('click', function () {
-    startGoogleAuthorization();
+  $('#headerSignInBtn, #googleSignIn').on('click', function () {
+    handlePersistentSignIn();
   });
 
-  $('#headerDisconnectGoogle').on('click', function () {
-    resetGoogleAuthentication();
-    showToast('Google account disconnected.', 'success');
+  $('#headerDisconnectGoogle, #googlePanelSignOut').on('click', function () {
+    handleExplicitSignOut();
   });
 
-  function startGoogleAuthorization() {
-    if (!currentReport || !currentReport.tasks.length) {
-      showToast('Please upload and extract a report first.', 'error');
-      return;
-    }
+  async function handlePersistentSignIn() {
+    if (isSigningIn) return;
+    isSigningIn = true;
 
-    if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
-      showGoogleError(
-        'Google authentication could not be loaded. Please refresh the page and try again.'
-      );
-      return;
-    }
+    $('#headerSignInBtn').prop('disabled', true);
+    $('#googleSignIn')
+      .prop('disabled', true)
+      .html('<span class="spinner" aria-hidden="true"></span><span>Signing in...</span>');
 
     try {
-      if (!googleTokenClient) {
-        googleTokenClient = window.google.accounts.oauth2.initTokenClient({
-          client_id: GOOGLE_CLIENT_ID,
-          scope: GOOGLE_SCOPES,
-          callback: function (response) {
-            handleGoogleAuthorizationResponse(response);
-          },
-          error_callback: function (error) {
-            console.error('Google OAuth error:', error);
-            showGoogleError('Google authorization failed or popup was closed. Please try again.');
-            resetGoogleButton();
-          },
-        });
-      }
-
-      $('#googleSignIn')
-        .prop('disabled', true)
-        .html('<span class="spinner" aria-hidden="true"></span><span>Connecting...</span>');
-
-      googleTokenClient.requestAccessToken({ prompt: 'consent' });
+      await signInWithGoogleFirebase();
+      showToast('Signed in with Google.', 'success');
     } catch (error) {
-      console.error('Google authorization initialization error:', error);
-      resetGoogleButton();
-      showGoogleError(error.message || 'Unable to start Google authorization.');
+      console.error('Firebase Google sign-in error:', error);
+      const message = formatFirebaseAuthError(error);
+      showGoogleError(message);
+      showToast(message, 'error');
+    } finally {
+      isSigningIn = false;
+      renderAuthState();
     }
   }
 
-  function handleGoogleAuthorizationResponse(response) {
-    if (!response) {
-      resetGoogleButton();
-      showGoogleError('No response received from Google.');
-      return;
-    }
-
-    if (response.error) {
-      console.error('Google authorization response:', response);
-      googleAccessToken = null;
-      resetGoogleButton();
-      showGoogleError(
-        response.error_description || response.error || 'Google authorization was cancelled or failed.'
-      );
-      return;
-    }
-
-    if (!response.access_token) {
-      resetGoogleButton();
-      showGoogleError('Google did not return an access token.');
-      return;
-    }
-
-    // Stored strictly in memory — never written to localStorage or sessionStorage
-    googleAccessToken = response.access_token;
-    getGoogleUser();
-  }
-
-  async function getGoogleUser() {
-    if (!googleAccessToken) {
-      showGoogleError('Google access token is missing.');
-      resetGoogleButton();
-      return;
-    }
-
+  async function handleExplicitSignOut() {
     try {
-      const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-        method: 'GET',
-        headers: { Authorization: 'Bearer ' + googleAccessToken },
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(getGoogleApiError(data));
-      }
-
-      googleUser = data;
-
-      const displayName = data.name || 'Google Account';
-      const email = data.email || '';
-      const initial = (displayName.charAt(0) || 'G').toUpperCase();
-
-      $('#googleUserAvatar').text(initial);
-      $('#googleUserName').text(displayName);
-      $('#googleUserEmail').text(email);
-      $('#google-user').removeClass('hidden');
-
-      $('#headerGoogleEmail').text(email || displayName);
-      $('#headerGoogleStatus').removeClass('hidden');
-
-      $('#googleSignIn').addClass('hidden');
-      $('#sendToGoogleDocs').removeClass('hidden');
-
-      setGoogleStatus('Google account connected. Your report is ready to submit.', 'success');
-      showToast('Google account connected.', 'success');
+      clearGoogleDocsAccessToken(true);
+      await signOutFirebase();
+      showToast('Signed out successfully.', 'success');
     } catch (error) {
-      console.error('Google user information error:', error);
-      googleAccessToken = null;
-      googleUser = null;
-      resetGoogleButton();
-      showGoogleError(error.message || 'Unable to connect your Google account.');
+      console.error('Sign out error:', error);
+      showToast('Unable to sign out right now. Please try again.', 'error');
     }
   }
 
-  /* ------------------------------------ Google Docs Submission (with Confirmation) ------------------------------------ */
+  /* ------------------------------------ Separate Google Docs OAuth Access Token Handling ------------------------------------ */
+
+  function clearGoogleDocsAccessToken(shouldRevoke) {
+    const tokenToRevoke = googleAccessToken;
+    googleAccessToken = null;
+    googleAccessTokenExpiresAt = 0;
+
+    if (
+      shouldRevoke &&
+      tokenToRevoke &&
+      window.google &&
+      window.google.accounts &&
+      window.google.accounts.oauth2 &&
+      typeof window.google.accounts.oauth2.revoke === 'function'
+    ) {
+      try {
+        window.google.accounts.oauth2.revoke(tokenToRevoke, function () {});
+      } catch {
+        // Ignore non-fatal revocation errors on sign-out
+      }
+    }
+  }
+
+  function requestGoogleDocsAccessToken(options) {
+    const promptMode = (options && options.prompt) || '';
+    const loginHint = (options && options.hint) || (firebaseUser && firebaseUser.email) || '';
+
+    return new Promise(function (resolve, reject) {
+      if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+        reject(
+          new Error(
+            'Google Docs authorization library could not be loaded. Please refresh the page and try again.'
+          )
+        );
+        return;
+      }
+
+      try {
+        if (!googleTokenClient) {
+          googleTokenClient = window.google.accounts.oauth2.initTokenClient({
+            client_id: GOOGLE_CLIENT_ID,
+            scope: GOOGLE_SCOPES,
+            callback: function (response) {
+              const res = pendingTokenResolve;
+              const rej = pendingTokenReject;
+              pendingTokenResolve = null;
+              pendingTokenReject = null;
+
+              if (!response || response.error || !response.access_token) {
+                clearGoogleDocsAccessToken(false);
+                if (rej) {
+                  rej(
+                    new Error(
+                      (response && (response.error_description || response.error)) ||
+                        'Google Docs authorization was cancelled or failed.'
+                    )
+                  );
+                }
+                return;
+              }
+
+              // Stored strictly in memory — never written to localStorage or sessionStorage
+              googleAccessToken = response.access_token;
+              googleAccessTokenExpiresAt = computeTokenExpiry(response.expires_in);
+              if (res) res(googleAccessToken);
+            },
+            error_callback: function () {
+              const rej = pendingTokenReject;
+              pendingTokenResolve = null;
+              pendingTokenReject = null;
+              if (rej) {
+                rej(new Error('Google Docs authorization popup was closed or blocked. Please try again.'));
+              }
+            },
+          });
+        }
+
+        pendingTokenResolve = resolve;
+        pendingTokenReject = reject;
+
+        const tokenRequest = { prompt: promptMode };
+        if (loginHint) {
+          tokenRequest.hint = loginHint;
+        }
+        googleTokenClient.requestAccessToken(tokenRequest);
+      } catch (error) {
+        pendingTokenResolve = null;
+        pendingTokenReject = null;
+        reject(error);
+      }
+    });
+  }
+
+  async function ensureValidGoogleDocsToken(forceConsent) {
+    if (!forceConsent && isAccessTokenValid(googleAccessToken, googleAccessTokenExpiresAt)) {
+      return googleAccessToken;
+    }
+
+    clearGoogleDocsAccessToken(false);
+    return await requestGoogleDocsAccessToken({
+      prompt: forceConsent ? 'consent' : '',
+      hint: firebaseUser ? firebaseUser.email : '',
+    });
+  }
+
+  /* ------------------------------------ Google Docs Submission (with Confirmation & Graceful Re-Auth) ------------------------------------ */
 
   $('#sendToGoogleDocs').on('click', function () {
     if (!currentReport || !currentReport.tasks.length) {
       showToast('Please upload and extract a report first.', 'error');
       return;
     }
-    if (!googleAccessToken) {
+    if (!firebaseUser) {
       showToast('Please sign in with Google first.', 'error');
       return;
     }
@@ -535,8 +648,40 @@ $(document).ready(function () {
     sendToGoogleDocs();
   });
 
+  async function submitReportWithToken(token) {
+    const documentData = await getGoogleDocument(token);
+    const endIndex = getGoogleDocumentEndIndex(documentData);
+    const insertIndex = Math.max(1, endIndex - 1);
+
+    const reportData = generateGoogleDocText(currentReport);
+    const requests = buildGoogleDocsBatchUpdateRequests(insertIndex, reportData);
+
+    const response = await fetch(
+      'https://docs.googleapis.com/v1/documents/' +
+        encodeURIComponent(GOOGLE_DOC_ID) +
+        ':batchUpdate',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ requests }),
+      }
+    );
+
+    const data = await response.json();
+    if (!response.ok) {
+      const err = new Error(getGoogleApiError(data) || 'Failed to send report to Google Docs.');
+      err.status = response.status;
+      throw err;
+    }
+
+    return data;
+  }
+
   async function sendToGoogleDocs() {
-    if (!currentReport || !googleAccessToken || isSending) return;
+    if (!currentReport || !firebaseUser || isSending) return;
 
     isSending = true;
     $('#sendToGoogleDocs')
@@ -544,31 +689,20 @@ $(document).ready(function () {
       .html('<span class="spinner" aria-hidden="true"></span><span>Submitting...</span>');
 
     try {
-      const documentData = await getGoogleDocument();
-      const endIndex = getGoogleDocumentEndIndex(documentData);
-      const insertIndex = Math.max(1, endIndex - 1);
+      let token = await ensureValidGoogleDocsToken(false);
 
-      const reportData = generateGoogleDocText(currentReport);
-      const requests = buildGoogleDocsBatchUpdateRequests(insertIndex, reportData);
-
-      const response = await fetch(
-        'https://docs.googleapis.com/v1/documents/' +
-          encodeURIComponent(GOOGLE_DOC_ID) +
-          ':batchUpdate',
-        {
-          method: 'POST',
-          headers: {
-            Authorization: 'Bearer ' + googleAccessToken,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ requests }),
+      try {
+        await submitReportWithToken(token);
+      } catch (firstError) {
+        if (isGoogleAuthErrorStatus(firstError.status)) {
+          // Google Docs OAuth access token expired or was revoked — re-authorize gracefully
+          // without logging the user out of Firebase Authentication
+          setGoogleStatus('Google Docs authorization expired. Requesting fresh access...', 'error');
+          token = await ensureValidGoogleDocsToken(true);
+          await submitReportWithToken(token);
+        } else {
+          throw firstError;
         }
-      );
-
-      const data = await response.json();
-      if (!response.ok) {
-        console.error('Google Docs API error:', data);
-        throw new Error(getGoogleApiError(data) || 'Failed to send report to Google Docs.');
       }
 
       setGoogleStatus(
@@ -591,9 +725,11 @@ $(document).ready(function () {
     }
   }
 
-  async function getGoogleDocument() {
-    if (!googleAccessToken) {
-      throw new Error('Google access token is missing.');
+  async function getGoogleDocument(token) {
+    if (!token) {
+      const err = new Error('Google Docs access token is missing.');
+      err.status = 401;
+      throw err;
     }
 
     const response = await fetch(
@@ -602,14 +738,15 @@ $(document).ready(function () {
         '?includeTabsContent=true',
       {
         method: 'GET',
-        headers: { Authorization: 'Bearer ' + googleAccessToken },
+        headers: { Authorization: 'Bearer ' + token },
       }
     );
 
     const data = await response.json();
     if (!response.ok) {
-      console.error('Google Document access error:', { status: response.status, data });
-      throw new Error(getGoogleApiError(data) || 'Unable to access the Google Document.');
+      const err = new Error(getGoogleApiError(data) || 'Unable to access the Google Document.');
+      err.status = response.status;
+      throw err;
     }
 
     return data;
@@ -626,28 +763,10 @@ $(document).ready(function () {
     setGoogleStatus(message, 'error');
   }
 
-  function resetGoogleAuthentication() {
-    googleAccessToken = null;
-    googleUser = null;
-    isSending = false;
-
-    $('#google-user').addClass('hidden');
-    $('#headerGoogleStatus').addClass('hidden');
-    $('#headerGoogleEmail').text('');
-    resetGoogleButton();
-
-    $('#sendToGoogleDocs')
-      .addClass('hidden')
-      .prop('disabled', false)
-      .html(getSubmitDocsButtonMarkup());
-
-    setGoogleStatus('Sign in with your Google account to submit this report.');
-  }
-
-  function resetGoogleButton() {
+  function resetGoogleSignInButton() {
     $('#googleSignIn')
       .removeClass('hidden')
-      .prop('disabled', false)
+      .prop('disabled', isSigningIn)
       .html(getGoogleSignInButtonMarkup());
   }
 
@@ -672,13 +791,13 @@ $(document).ready(function () {
     );
   }
 
-  /* ------------------------------------ Clipboard Utilities ------------------------------------ */
+  /* ------------------------------------ Clipboard Utilities (Formatted HTML Only) ------------------------------------ */
 
-  function copyRichTextToClipboard(html, text, successMessage) {
+  function copyRichTextToClipboard(html, plainFallback, successMessage) {
     if (navigator.clipboard && window.ClipboardItem && window.isSecureContext) {
       const clipboardItem = new ClipboardItem({
         'text/html': new Blob([html], { type: 'text/html' }),
-        'text/plain': new Blob([text], { type: 'text/plain' }),
+        'text/plain': new Blob([plainFallback], { type: 'text/plain' }),
       });
 
       navigator.clipboard
@@ -687,28 +806,12 @@ $(document).ready(function () {
           showToast(successMessage, 'success');
         })
         .catch(function () {
-          fallbackCopy(text, successMessage);
+          fallbackCopy(plainFallback, successMessage);
         });
       return;
     }
 
-    fallbackCopy(text, successMessage);
-  }
-
-  function copyPlainTextToClipboard(text, successMessage) {
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard
-        .writeText(text)
-        .then(function () {
-          showToast(successMessage, 'success');
-        })
-        .catch(function () {
-          fallbackCopy(text, successMessage);
-        });
-      return;
-    }
-
-    fallbackCopy(text, successMessage);
+    fallbackCopy(plainFallback, successMessage);
   }
 
   function fallbackCopy(text, successMessage) {
