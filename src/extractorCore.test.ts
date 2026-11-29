@@ -25,6 +25,11 @@ import {
   isAccessTokenValid,
   isGoogleAuthErrorStatus,
 } from './authHelpers.js';
+import {
+  THEME_STORAGE_KEY,
+  getNextTheme,
+  resolveInitialTheme,
+} from './themeManager.js';
 
 test('preserves exact legacy Google OAuth Client ID, Master Doc ID, and scopes', () => {
   assert.equal(
@@ -211,4 +216,15 @@ test('utility helpers escape HTML, format sizes, and classify statuses', () => {
   assert.equal(getStatusVariant('Done'), 'success');
   assert.equal(getStatusVariant('In Progress'), 'warning');
   assert.equal(getStatusVariant('Blocked'), 'error');
+});
+
+test('themeManager resolves persisted, system, and toggled Light/Dark states accurately', () => {
+  assert.equal(THEME_STORAGE_KEY, 'ttm-theme');
+  assert.equal(resolveInitialTheme('dark', false), 'dark');
+  assert.equal(resolveInitialTheme('light', true), 'light');
+  assert.equal(resolveInitialTheme(null, true), 'dark');
+  assert.equal(resolveInitialTheme(null, false), 'light');
+  assert.equal(resolveInitialTheme('invalid', false), 'light');
+  assert.equal(getNextTheme('light'), 'dark');
+  assert.equal(getNextTheme('dark'), 'light');
 });

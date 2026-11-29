@@ -25,10 +25,12 @@ import {
   signOutFirebase,
   subscribeToPersistentAuth,
 } from './src/firebaseAuth.js';
+import { initThemeController } from './src/themeManager.js';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 $(document).ready(function () {
+  initThemeController();
   // Persistent Firebase Authentication state (restored via browserLocalPersistence)
   let authInitialized = false;
   let firebaseUser = null;
