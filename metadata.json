@@ -2,5 +2,7 @@
   "name": "Team's Task Manager",
   "description": "Upload employee HTML task reports, separate Today's and Ad-hoc tasks, calculate time summaries, copy formatted reports, and submit directly to Google Docs.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

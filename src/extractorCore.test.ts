@@ -88,17 +88,35 @@ test('generateEmailHtml and generateEmailText retain numbering, employee name, T
   assert.ok(text.includes('Total Actual Time: 60 min'));
 });
 
-test('generateGoogleDocText and buildGoogleDocsBatchUpdateRequests align bold ranges with zero duplicates', () => {
+test('generateGoogleDocText and buildGoogleDocsBatchUpdateRequests omit numbering & Total Tasks, preserve duplicates, align bold ranges, and end with one blank line', () => {
   const report = {
-    employeeName: 'Priya Sharma',
-    totalTask: 1,
-    totalActualTime: 30,
+    employeeName: 'Ramanand Dubey',
+    totalTask: 4,
+    totalActualTime: 300,
     tasks: [
       {
-        ticketId: 'NR-204',
-        description: 'Refined mobile table layout',
+        ticketId: 'EDU 628967',
+        description: 'Copy previous year form for 2027-28.',
+        actualTime: '90',
+        status: 'Closed',
+      },
+      {
+        ticketId: 'EDU 628967',
+        description: 'Copy previous year form for 2027-28.',
         actualTime: '30',
-        status: 'Done',
+        status: 'Closed',
+      },
+      {
+        ticketId: 'Prince Public School Budh Vihar',
+        description: 'Prince Public School, Budh Vihar form work is in progress.',
+        actualTime: '60',
+        status: 'Closed',
+      },
+      {
+        ticketId: 'LAXMAN PUBLIC SCHOOL',
+        description: 'LAXMAN PUBLIC SCHOOL form changes on the form.',
+        actualTime: '120',
+        status: 'Hold',
       },
     ],
   };
@@ -106,17 +124,35 @@ test('generateGoogleDocText and buildGoogleDocsBatchUpdateRequests align bold ra
   const docData = generateGoogleDocText(report);
   const boldSlices = docData.boldRanges.map((r) => docData.text.slice(r.start, r.end));
   assert.deepEqual(boldSlices, [
-    "PRIYA SHARMA's Task",
-    '1- NR-204:',
+    "RAMANAND DUBEY's Task",
+    'EDU 628967:',
     'Time:',
     'Status:',
-    'Total Tasks:',
+    'EDU 628967:',
+    'Time:',
+    'Status:',
+    'Prince Public School Budh Vihar:',
+    'Time:',
+    'Status:',
+    'LAXMAN PUBLIC SCHOOL:',
+    'Time:',
+    'Status:',
     'Total Actual Time:',
   ]);
 
+  // No serial numbering before any task
+  assert.ok(!/^\d+-\s/m.test(docData.text));
+  // No Total Tasks line anywhere
+  assert.ok(!docData.text.includes('Total Tasks'));
+  // Retains duplicate EDU 628967 entries in order
+  assert.equal((docData.text.match(/EDU 628967:/g) || []).length, 2);
+  // Retains Total Actual Time with exactly one blank line (\n\n) at the end
+  assert.ok(docData.text.endsWith('Total Actual Time: 300 min\n\n'));
+  assert.ok(!docData.text.endsWith('\n\n\n'));
+
   const requests = buildGoogleDocsBatchUpdateRequests(15, docData);
-  // 1 insertText + 1 unbold reset + 6 bold ranges = 8 (no duplicated bold loop)
-  assert.equal(requests.length, 8);
+  // 1 insertText + 1 unbold reset + 14 bold ranges = 16
+  assert.equal(requests.length, 16);
   assert.equal(requests[0].insertText.location.index, 15);
   assert.equal(requests[2].updateTextStyle.range.startIndex, 15);
 });

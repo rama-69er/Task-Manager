@@ -335,8 +335,8 @@ export function generateGoogleDocText(report) {
   addBold((report.employeeName || 'Unknown Employee').toUpperCase() + "'s Task");
   addText('\n\n');
 
-  report.tasks.forEach((task, index) => {
-    addBold(index + 1 + '- ' + task.ticketId + ':');
+  report.tasks.forEach((task) => {
+    addBold(task.ticketId + ':');
     addText(' ' + task.description);
     addText(' - ');
     addBold('Time:');
@@ -346,11 +346,8 @@ export function generateGoogleDocText(report) {
     addText('\n\n');
   });
 
-  addBold('Total Tasks:');
-  addText(' ' + report.totalTask + '\n\n');
-
   addBold('Total Actual Time:');
-  addText(' ' + report.totalActualTime + ' min\n\n\n\n');
+  addText(' ' + report.totalActualTime + ' min\n\n');
 
   return { text, boldRanges };
 }
