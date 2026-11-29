@@ -1,0 +1,551 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Reusable Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in [
+          'ramananddashinghero@gmail.com',
+          'ramanandubey@gmail.com'
+        ];
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalStringBounded(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidStringList(val, maxItems) {
+      return val is list
+        && val.size() <= maxItems
+        && (val.size() == 0 || (val[0] is string && val[0].size() >= 1 && val[0].size() <= 128));
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap Helpers)
+    // -------------------------------------------------------------------------
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'status', 'teamId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'role', 'status', 'teamId', 'jobTitle', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isStringBounded(data.displayName, 1, 120)
+        && isStringBounded(data.email, 3, 200)
+        && isOptionalStringBounded(data, 'photoURL', 500)
+        && data.role in ['admin', 'employee']
+        && data.status in ['active', 'invited', 'deactivated']
+        && isValidId(data.teamId)
+        && isOptionalStringBounded(data, 'jobTitle', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectoryEntry(data) {
+      return data.keys().hasAll(['userId', 'displayName', 'role', 'status', 'teamId', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'photoURL', 'role', 'status', 'teamId', 'jobTitle', 'updatedAt'])
+        && isValidId(data.userId)
+        && isStringBounded(data.displayName, 1, 120)
+        && isOptionalStringBounded(data, 'photoURL', 500)
+        && data.role in ['admin', 'employee']
+        && data.status in ['active', 'invited', 'deactivated']
+        && isValidId(data.teamId)
+        && isOptionalStringBounded(data, 'jobTitle', 120)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeam(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'categories', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerId', 'categories', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringBounded(data.name, 1, 120)
+        && isValidId(data.ownerId)
+        && isValidStringList(data.categories, 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'teamId', 'title', 'description', 'ticketId', 'assigneeId', 'assigneeName',
+          'createdById', 'createdByName', 'priority', 'status', 'category',
+          'estimatedTime', 'actualTime', 'tags', 'watcherIds', 'orderIndex',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'teamId', 'title', 'description', 'ticketId', 'assigneeId', 'assigneeName',
+          'createdById', 'createdByName', 'startDate', 'dueDate', 'priority', 'status',
+          'category', 'estimatedTime', 'actualTime', 'clientName', 'serviceType',
+          'tags', 'watcherIds', 'orderIndex', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.teamId)
+        && isStringBounded(data.title, 1, 200)
+        && isStringBounded(data.description, 0, 5000)
+        && isStringBounded(data.ticketId, 0, 80)
+        && isValidId(data.assigneeId)
+        && isStringBounded(data.assigneeName, 1, 120)
+        && isValidId(data.createdById)
+        && isStringBounded(data.createdByName, 1, 120)
+        && isOptionalStringBounded(data, 'startDate', 40)
+        && isOptionalStringBounded(data, 'dueDate', 40)
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.status in ['todo', 'in_progress', 'review', 'completed', 'on_hold']
+        && isStringBounded(data.category, 1, 60)
+        && data.estimatedTime is number && data.estimatedTime >= 0 && data.estimatedTime <= 100000
+        && data.actualTime is number && data.actualTime >= 0 && data.actualTime <= 100000
+        && isOptionalStringBounded(data, 'clientName', 120)
+        && isOptionalStringBounded(data, 'serviceType', 120)
+        && isValidStringList(data.tags, 10)
+        && isValidStringList(data.watcherIds, 50)
+        && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll(['taskId', 'teamId', 'authorId', 'authorName', 'content', 'participantIds', 'createdAt'])
+        && data.keys().hasOnly(['taskId', 'teamId', 'authorId', 'authorName', 'content', 'participantIds', 'createdAt'])
+        && isValidId(data.taskId)
+        && isValidId(data.teamId)
+        && isValidId(data.authorId)
+        && isStringBounded(data.authorName, 1, 120)
+        && isStringBounded(data.content, 1, 2000)
+        && isValidStringList(data.participantIds, 50)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientId', 'actorId', 'actorName', 'type', 'title', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientId', 'actorId', 'actorName', 'type', 'title', 'message', 'taskId', 'read', 'createdAt'])
+        && isValidId(data.recipientId)
+        && isValidId(data.actorId)
+        && isStringBounded(data.actorName, 1, 120)
+        && data.type in [
+          'task_assigned', 'task_reassigned', 'status_changed', 'comment_added',
+          'deadline_upcoming', 'task_overdue', 'task_completed', 'report_submitted'
+        ]
+        && isStringBounded(data.title, 1, 160)
+        && isStringBounded(data.message, 1, 500)
+        && isOptionalStringBounded(data, 'taskId', 128)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['teamId', 'actorId', 'actorName', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['teamId', 'actorId', 'actorName', 'targetUserId', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && isValidId(data.teamId)
+        && isValidId(data.actorId)
+        && isStringBounded(data.actorName, 1, 120)
+        && isOptionalStringBounded(data, 'targetUserId', 128)
+        && isStringBounded(data.action, 1, 80)
+        && data.entityType in ['task', 'comment', 'member', 'report', 'settings']
+        && isValidId(data.entityId)
+        && isStringBounded(data.summary, 1, 500)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['teamId', 'workspaceName', 'categories', 'allowEmployeeTaskCreation', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['teamId', 'workspaceName', 'categories', 'allowEmployeeTaskCreation', 'googleDocTitle', 'updatedBy', 'updatedAt'])
+        && isValidId(data.teamId)
+        && isStringBounded(data.workspaceName, 1, 120)
+        && isValidStringList(data.categories, 20)
+        && data.allowEmployeeTaskCreation is bool
+        && isOptionalStringBounded(data, 'googleDocTitle', 160)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'teamId', 'employeeId', 'employeeName', 'submittedById', 'reportDate',
+          'taskCount', 'totalActualTime', 'totalEstimatedTime', 'todayActualTime',
+          'adhocActualTime', 'formattedPreview', 'sentToGoogleDocs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'teamId', 'employeeId', 'employeeName', 'submittedById', 'reportDate',
+          'taskCount', 'totalActualTime', 'totalEstimatedTime', 'todayActualTime',
+          'adhocActualTime', 'formattedPreview', 'sentToGoogleDocs', 'createdAt'
+        ])
+        && isValidId(data.teamId)
+        && isValidId(data.employeeId)
+        && isStringBounded(data.employeeName, 1, 120)
+        && isValidId(data.submittedById)
+        && isStringBounded(data.reportDate, 8, 40)
+        && data.taskCount is number && data.taskCount >= 0 && data.taskCount <= 500
+        && data.totalActualTime is number && data.totalActualTime >= 0 && data.totalActualTime <= 100000
+        && data.totalEstimatedTime is number && data.totalEstimatedTime >= 0 && data.totalEstimatedTime <= 100000
+        && data.todayActualTime is number && data.todayActualTime >= 0 && data.todayActualTime <= 100000
+        && data.adhocActualTime is number && data.adhocActualTime >= 0 && data.adhocActualTime <= 100000
+        && isStringBounded(data.formattedPreview, 0, 20000)
+        && data.sentToGoogleDocs is bool
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Trusted Admins Registry
+    match /admins/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 2. Private User Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().role == 'employee'
+            && incoming().status == 'active'
+            && incoming().email.lower() == request.auth.token.email.lower()
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().teamId == existing().teamId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'jobTitle', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 3. Non-PII Team Directory
+    match /teamDirectory/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin() || (existing().status == 'active' && existing().teamId == 'nuroast-main'));
+      allow list: if isVerified() && (isBootstrapAdmin() || existing().userId == request.auth.uid || (existing().status == 'active' && existing().teamId == 'nuroast-main'));
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidDirectoryEntry(incoming())
+        && incoming().userId == userId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isOwner(userId) && incoming().role == 'employee' && incoming().status == 'active')
+        );
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidDirectoryEntry(incoming())
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().teamId == existing().teamId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'jobTitle', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+    }
+
+    // 4. Teams
+    match /teams/{teamId} {
+      allow get: if isVerified() && isValidId(teamId) && (isAdmin() || existing().ownerId == request.auth.uid || existing().id == 'nuroast-main');
+      allow list: if isVerified() && (isBootstrapAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(teamId)
+        && isValidTeam(incoming())
+        && incoming().id == teamId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(teamId)
+        && isValidTeam(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 5. Tasks & Comments Subcollection
+    match /tasks/{taskId} {
+      allow get: if isVerified()
+        && isValidId(taskId)
+        && (
+          isAdmin()
+          || existing().assigneeId == request.auth.uid
+          || existing().createdById == request.auth.uid
+          || request.auth.uid in existing().watcherIds
+        );
+
+      allow list: if isVerified()
+        && (
+          isBootstrapAdmin()
+          || existing().assigneeId == request.auth.uid
+          || existing().createdById == request.auth.uid
+          || request.auth.uid in existing().watcherIds
+        );
+
+      allow create: if isVerified()
+        && isValidId(taskId)
+        && isValidTask(incoming())
+        && incoming().createdById == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().assigneeId == request.auth.uid || request.auth.uid in incoming().watcherIds);
+
+      allow update: if isVerified()
+        && isValidId(taskId)
+        && isValidTask(incoming())
+        && incoming().teamId == existing().teamId
+        && incoming().createdById == existing().createdById
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status != 'completed'
+            && (existing().assigneeId == request.auth.uid || existing().createdById == request.auth.uid)
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'orderIndex', 'actualTime', 'updatedAt'])
+              || (
+                incoming().assigneeId == existing().assigneeId
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'description', 'ticketId', 'startDate', 'dueDate',
+                  'priority', 'status', 'category', 'estimatedTime', 'actualTime',
+                  'clientName', 'serviceType', 'tags', 'orderIndex', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(taskId)
+        && (isAdmin() || existing().createdById == request.auth.uid);
+
+      // Pillar 1: Master Gate on comments subcollection
+      match /comments/{commentId} {
+        allow get: if isVerified()
+          && isValidId(taskId)
+          && isValidId(commentId)
+          && exists(/databases/$(database)/documents/tasks/$(taskId))
+          && (
+            isAdmin()
+            || get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeId == request.auth.uid
+            || get(/databases/$(database)/documents/tasks/$(taskId)).data.createdById == request.auth.uid
+            || request.auth.uid in get(/databases/$(database)/documents/tasks/$(taskId)).data.watcherIds
+          );
+
+        allow list: if isVerified()
+          && (
+            isBootstrapAdmin()
+            || existing().authorId == request.auth.uid
+            || request.auth.uid in existing().participantIds
+          );
+
+        allow create: if isVerified()
+          && isValidId(taskId)
+          && isValidId(commentId)
+          && isValidComment(incoming())
+          && incoming().taskId == taskId
+          && incoming().authorId == request.auth.uid
+          && request.auth.uid in incoming().participantIds
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/tasks/$(taskId))
+          && (
+            isAdmin()
+            || get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeId == request.auth.uid
+            || get(/databases/$(database)/documents/tasks/$(taskId)).data.createdById == request.auth.uid
+            || request.auth.uid in get(/databases/$(database)/documents/tasks/$(taskId)).data.watcherIds
+          );
+
+        allow update: if false;
+        allow delete: if isVerified()
+          && isValidId(taskId)
+          && isValidId(commentId)
+          && (isAdmin() || existing().authorId == request.auth.uid);
+      }
+    }
+
+    // 6. Notifications (Recipient-Isolated)
+    match /notifications/{notificationId} {
+      allow get: if isVerified()
+        && isValidId(notificationId)
+        && (isAdmin() || existing().recipientId == request.auth.uid);
+
+      allow list: if isVerified()
+        && (isBootstrapAdmin() || existing().recipientId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().recipientId == existing().recipientId
+        && incoming().actorId == existing().actorId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().recipientId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(notificationId)
+        && (isAdmin() || existing().recipientId == request.auth.uid);
+    }
+
+    // 7. Activity Logs (Append-Only Audit Trail)
+    match /activityLogs/{logId} {
+      allow get: if isVerified()
+        && isValidId(logId)
+        && (isAdmin() || existing().actorId == request.auth.uid || existing().targetUserId == request.auth.uid);
+
+      allow list: if isVerified()
+        && (isBootstrapAdmin() || existing().actorId == request.auth.uid || existing().targetUserId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(logId) && isAdmin();
+    }
+
+    // 8. Settings (Admin-Managed)
+    match /settings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId) && (isAdmin() || existing().teamId == 'nuroast-main');
+      allow list: if isVerified() && (isBootstrapAdmin() || existing().teamId == 'nuroast-main');
+      allow create: if isVerified()
+        && isValidId(settingId)
+        && isValidSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(settingId)
+        && isValidSettings(incoming())
+        && incoming().teamId == existing().teamId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 9. Employee Timesheet Reports
+    match /reports/{reportId} {
+      allow get: if isVerified()
+        && isValidId(reportId)
+        && (isAdmin() || existing().submittedById == request.auth.uid || existing().employeeId == request.auth.uid);
+
+      allow list: if isVerified()
+        && (isBootstrapAdmin() || existing().submittedById == request.auth.uid || existing().employeeId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().submittedById == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isAdmin() || incoming().employeeId == request.auth.uid);
+
+      allow update: if isVerified()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().submittedById == existing().submittedById
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().submittedById == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['sentToGoogleDocs'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(reportId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <title>Ramanand Dubey - Task Manager</title>
+    <link
+  rel="icon"
+  type="image/png"
+  href="https://lh3.googleusercontent.com/ogw/AF2bZyjMx-W6uX9_byiTRv11tDaFO6mw0sW9LPRKoqEwWaW4Yw=s32-c-mo"
+/>
+
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css"
+    />
+
+    <link rel="stylesheet" href="style.css" />
+  </head>
+
+  <body>
+    <div class="page-wrapper">
+      <div class="container">
+        <div class="header-section">
+          <div class="header-icon">
+            <i class="fa fa-file-text-o"></i>
+          </div>
+
+          <div class="header-content">
+            <h1>Employee Time Sheet Task Extractor</h1>
+
+            <p>
+              Upload your employee time sheet to extract tasks, ticket
+              information and time summary.
+            </p>
+          </div>
+        </div>
+
+        <div class="upload-card">
+  <div class="upload-icon">
+    <i class="fa fa-cloud-upload"></i>
+  </div>
+
+  <h2>Upload Employee Sheet</h2>
+
+  <p class="upload-description">
+    Select your HTML employee time sheet file
+  </p>
+
+  <div id="fileDropZone" class="file-drop-zone">
+    <div class="file-drop-content">
+      <i class="fa fa-cloud-upload"></i>
+
+      <strong>Drag & Drop your HTML file here</strong>
+
+      <span>or</span>
+
+      <label for="fileInput" class="file-upload">
+        <i class="fa fa-folder-open"></i>
+        <span id="fileLabel">Choose HTML File</span>
+      </label>
+    </div>
+  </div>
+
+  <input
+    type="file"
+    id="fileInput"
+    accept=".html,.htm"
+  />
+
+  <div class="file-info">
+    <i class="fa fa-info-circle"></i>
+    Supported formats: .html, .htm
+  </div>
+</div>
+
+        <div id="result-section" class="result-section hidden">
+          <div class="action-bar">
+            <div class="action-heading">
+              <div class="section-icon">
+                <i class="fa fa-list-alt"></i>
+              </div>
+
+              <div>
+                <h2>Extracted Data</h2>
+
+                <p>Review the extracted employee task information.</p>
+              </div>
+            </div>
+
+            <div class="action-buttons">
+              <button
+                type="button"
+                id="copyText"
+                class="action-btn copy-text-btn hidden"
+              >
+                <i class="fa fa-file-text-o"></i>
+                Copy Text
+              </button>
+
+              <button
+                type="button"
+                id="copyHtml"
+                class="action-btn copy-html-btn hidden"
+              >
+                <i class="fa fa-code"></i>
+                Copy HTML
+              </button>
+            </div>
+          </div>
+
+          <div id="result"></div>
+
+          <div id="google-section" class="google-section hidden">
+            <div class="google-heading">
+              <div class="google-icon">
+                <i class="fa fa-google"></i>
+              </div>
+
+              <div>
+                <h3>Send to Google Docs</h3>
+
+                <p id="googleStatus">
+                  Sign in with your Google account to submit this report.
+                </p>
+              </div>
+            </div>
+
+            <div id="google-user" class="google-user hidden">
+              <div class="google-user-icon">
+                <i class="fa fa-user"></i>
+              </div>
+
+              <div>
+                <strong id="googleUserName">Google Account</strong>
+                <span id="googleUserEmail"></span>
+              </div>
+            </div>
+
+            <div class="google-actions">
+              <button
+                type="button"
+                id="googleSignIn"
+                class="action-btn google-signin-btn"
+              >
+                <i class="fa fa-google"></i>
+                Sign in with Google
+              </button>
+
+              <button
+                type="button"
+                id="sendToGoogleDocs"
+                class="action-btn send-doc-btn hidden"
+              >
+                <i class="fa fa-cloud-upload"></i>
+                Send to Google Docs
+              </button>
+            </div>
+
+            <div class="google-note">
+              <i class="fa fa-info-circle"></i>
+              Your report will be appended to the configured master Google
+              Document.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast">
+      <i class="fa fa-check-circle"></i>
+      <span id="toastMessage">Copied successfully.</span>
+    </div>
+
+    <script src="https://accounts.google.com/gsi/client"></script>
+
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+
+    <script src="script.js"></script>
+  </body>
+</html>

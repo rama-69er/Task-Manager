@@ -1,0 +1,25 @@
+# =============================================================================
+# Hostinger .htaccess Redirection for Team's Task Manager
+# Place this file at: public_html/task-manager/.htaccess
+# Replace YOUR-VERCEL-DOMAIN.vercel.app with your final Vercel domain.
+# =============================================================================
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Guard against redirect loops if the host is already the Vercel target
+    RewriteCond %{HTTP_HOST} !^YOUR-VERCEL-DOMAIN\.vercel\.app$ [NC]
+
+    # 1. Redirect legacy Privacy Policy HTML to the new route (301 Permanent)
+    RewriteRule ^privacy-policy\.html$ https://YOUR-VERCEL-DOMAIN.vercel.app/privacy-policy [R=301,L,NC]
+
+    # 2. Redirect legacy Terms of Service HTML to the new route (301 Permanent)
+    RewriteRule ^terms-of-service\.html$ https://YOUR-VERCEL-DOMAIN.vercel.app/terms-of-service [R=301,L,NC]
+
+    # 3. Redirect legacy index.html or root /task-manager/ to the Vercel app root
+    RewriteRule ^(index\.html)?$ https://YOUR-VERCEL-DOMAIN.vercel.app/ [R=301,L,NC]
+
+    # 4. Forward any other subpaths inside /task-manager/* while leaving all other
+    #    pages on https://nuroast.in/ completely untouched
+    RewriteRule ^(.*)$ https://YOUR-VERCEL-DOMAIN.vercel.app/$1 [R=301,L,QSA]
+</IfModule>

@@ -1,0 +1,6 @@
+{
+  "name": "Team's Task Manager",
+  "description": "Real-time team task management, interactive drag-and-drop Kanban board, employee HTML timesheet extractor, and Google Docs reporting workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
