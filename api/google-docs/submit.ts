@@ -9,41 +9,113 @@ import type { ExtractedTimesheetTask } from '../../src/types';
 
 const MASTER_GOOGLE_DOC_ID =
   process.env.GOOGLE_DOCS_MASTER_ID || '1KHKbv7KbC7oJO90zfOoTkTdOKl1if0nfkIpcTV_o7l4';
+const RATE_LIMIT_MAX = Math.max(1, Number(process.env.GOOGLE_DOCS_RATE_LIMIT_PER_MIN) || 10);
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const rateLimiterBuckets = new Map<string, number[]>();
+
+function isRateLimited(key: string): boolean {
+  const now = Date.now();
+  const windowStart = now - RATE_LIMIT_WINDOW_MS;
+  const timestamps = (rateLimiterBuckets.get(key) || []).filter((ts) => ts > windowStart);
+  if (timestamps.length >= RATE_LIMIT_MAX) {
+    rateLimiterBuckets.set(key, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  rateLimiterBuckets.set(key, timestamps);
+  return false;
+}
+
+function validateAndSanitizeTasks(rawTasks: unknown): ExtractedTimesheetTask[] | null {
+  if (!Array.isArray(rawTasks) || rawTasks.length === 0 || rawTasks.length > 300) {
+    return null;
+  }
+  const result: ExtractedTimesheetTask[] = [];
+  for (let i = 0; i < rawTasks.length; i++) {
+    const item = rawTasks[i] as Record<string, unknown>;
+    if (!item || typeof item !== 'object') return null;
+
+    const ticketId = cleanText(item.ticketId).slice(0, 80);
+    const description = cleanText(item.description).slice(0, 1000);
+    const client = cleanText(item.client).slice(0, 120);
+    const serviceType = cleanText(item.serviceType).slice(0, 120);
+    const taskName = cleanText(item.taskName).slice(0, 160);
+    const status = cleanText(item.status).slice(0, 60) || 'Done';
+    const category = item.category === 'today' ? 'today' : 'adhoc';
+
+    const estimatedTime = Number(item.estimatedTime ?? 0);
+    const actualTime = Number(item.actualTime ?? 0);
+    if (!Number.isFinite(estimatedTime) || estimatedTime < 0 || estimatedTime > 100000) return null;
+    if (!Number.isFinite(actualTime) || actualTime < 0 || actualTime > 100000) return null;
+    if (!ticketId && !description) return null;
+
+    result.push({
+      id: `task-${i + 1}`,
+      ticketId,
+      description,
+      client,
+      serviceType,
+      taskName,
+      estimatedTime,
+      actualTime,
+      status,
+      category,
+    });
+  }
+  return result;
+}
 
 export default async function handler(req: any, res: any) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const forwarded = String(req.headers?.['x-forwarded-for'] || '');
+  const clientIp = forwarded.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
+  if (isRateLimited(clientIp)) {
+    res.status(429).json({
+      error: 'Too many report submissions. Please wait a minute and try again.',
+    });
     return;
   }
 
   const authHeader = String(req.headers?.authorization || '');
   const bearerMatch = authHeader.match(/^Bearer\s+([A-Za-z0-9\-._~+/]+=*)$/);
   if (!bearerMatch) {
-    res.status(401).json({ error: 'Missing or invalid Google authorization token.' });
+    res.status(401).json({
+      error: 'Missing or invalid Google authorization token. Please connect your Google account first.',
+    });
     return;
+  }
+
+  let body: Record<string, unknown> = {};
+  if (typeof req.body === 'string') {
+    try {
+      body = JSON.parse(req.body);
+    } catch {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+  } else if (req.body && typeof req.body === 'object') {
+    body = req.body;
   }
 
   const accessToken = bearerMatch[1];
-  const employeeName = cleanText(req.body?.employeeName).slice(0, 120);
-  const rawTasks = req.body?.tasks;
-
-  if (!employeeName || !Array.isArray(rawTasks) || rawTasks.length === 0 || rawTasks.length > 300) {
-    res.status(400).json({ error: 'Valid employee name and at least one task are required.' });
+  const employeeName = cleanText(body.employeeName).slice(0, 120);
+  if (!employeeName) {
+    res.status(400).json({ error: 'Employee name is required before submitting a report.' });
     return;
   }
 
-  const tasks: ExtractedTimesheetTask[] = rawTasks.map((item: any, idx: number) => ({
-    id: `task-${idx + 1}`,
-    ticketId: cleanText(item?.ticketId).slice(0, 80),
-    description: cleanText(item?.description).slice(0, 1000),
-    client: cleanText(item?.client).slice(0, 120),
-    serviceType: cleanText(item?.serviceType).slice(0, 120),
-    taskName: cleanText(item?.taskName).slice(0, 160),
-    estimatedTime: Math.max(0, Number(item?.estimatedTime) || 0),
-    actualTime: Math.max(0, Number(item?.actualTime) || 0),
-    status: cleanText(item?.status).slice(0, 60) || 'Done',
-    category: item?.category === 'today' ? 'today' : 'adhoc',
-  }));
+  const tasks = validateAndSanitizeTasks(body.tasks);
+  if (!tasks) {
+    res.status(400).json({ error: 'At least one valid task entry is required.' });
+    return;
+  }
 
   const report = buildReportFromTasks(employeeName, tasks);
 
