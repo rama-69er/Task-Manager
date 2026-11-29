@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  GOOGLE_CLIENT_ID,
+  GOOGLE_DOC_ID,
+  GOOGLE_SCOPES,
+  buildGoogleDocsBatchUpdateRequests,
+  calculateTaskTime,
+  cleanText,
+  escapeHtml,
+  extractDetail,
+  extractTime,
+  findHeaderIndex,
+  formatFileSize,
+  generateEmailHtml,
+  generateEmailText,
+  generateGoogleDocText,
+  getGoogleDocumentEndIndex,
+  getStatusVariant,
+} from './extractorCore.js';
+
+test('preserves exact legacy Google OAuth Client ID, Master Doc ID, and scopes', () => {
+  assert.equal(
+    GOOGLE_CLIENT_ID,
+    '17007563140-32kfnkc7e1trf6sp8ats6gf7q6lcf32r.apps.googleusercontent.com'
+  );
+  assert.equal(GOOGLE_DOC_ID, '1KHKbv7KbC7oJO90zfOoTkTdOKl1if0nfkIpcTV_o7l4');
+  assert.ok(GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/documents'));
+  assert.ok(GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/userinfo.profile'));
+  assert.ok(GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/userinfo.email'));
+});
+
+test('extractDetail and extractTime parse legacy task detail strings accurately', () => {
+  const details = cleanText(
+    'Client : Nuroast Commerce   Service Type : Backend Dev Task Name : Webhook Fix Estimated Time : 45 mins Actual Time : 35.5 min Status : In Progress'
+  );
+  assert.equal(extractDetail(details, 'Client'), 'Nuroast Commerce');
+  assert.equal(extractDetail(details, 'Service Type'), 'Backend Dev');
+  assert.equal(extractDetail(details, 'Task Name'), 'Webhook Fix');
+  assert.equal(extractTime(details, 'Estimated Time'), '45');
+  assert.equal(extractTime(details, 'Actual Time'), '35.5');
+  assert.equal(extractDetail(details, 'Status'), 'In Progress');
+});
+
+test('findHeaderIndex and calculateTaskTime handle normalized headers and numeric sums', () => {
+  assert.equal(findHeaderIndex(['ticket id', 'description', 'task details'], 'Task Details'), 2);
+  assert.equal(findHeaderIndex(['ticket id', 'description'], 'Task Details'), -1);
+
+  const tasks = [
+    { estimatedTime: '30', actualTime: '25' },
+    { estimatedTime: '45.5', actualTime: '40.5' },
+    { estimatedTime: '', actualTime: '' },
+  ];
+  assert.equal(calculateTaskTime(tasks, 'estimatedTime'), 75.5);
+  assert.equal(calculateTaskTime(tasks, 'actualTime'), 65.5);
+});
+
+test('generateEmailHtml and generateEmailText retain numbering, employee name, Total Tasks, and Total Actual Time', () => {
+  const tasks = [
+    {
+      ticketId: 'NR-101',
+      description: 'Fixed checkout webhook retries',
+      actualTime: '40',
+      status: 'Done',
+      category: 'today',
+    },
+    {
+      ticketId: 'NR-102',
+      description: 'Updated DNS records <script>alert(1)</script>',
+      actualTime: '20',
+      status: 'In Progress',
+      category: 'adhoc',
+    },
+  ];
+
+  const html = generateEmailHtml('Ramanand Dubey', tasks);
+  assert.ok(html.includes("<strong>RAMANAND DUBEY's Task</strong>"));
+  assert.ok(html.includes('<strong>1- NR-101:</strong> Fixed checkout webhook retries'));
+  assert.ok(html.includes('<strong>Time:</strong> 40min, <strong>Status:</strong> Done.'));
+  assert.ok(html.includes('<strong>Total Tasks:</strong> 2'));
+  assert.ok(html.includes('<strong>Total Actual Time:</strong> 60 min'));
+  assert.ok(!html.includes('<script>'));
+
+  const text = generateEmailText('Ramanand Dubey', tasks);
+  assert.ok(text.startsWith("RAMANAND DUBEY's Task\n\n"));
+  assert.ok(text.includes('1- NR-101: Fixed checkout webhook retries - Time: 40min, Status: Done.'));
+  assert.ok(text.includes('Total Tasks: 2'));
+  assert.ok(text.includes('Total Actual Time: 60 min'));
+});
+
+test('generateGoogleDocText and buildGoogleDocsBatchUpdateRequests align bold ranges with zero duplicates', () => {
+  const report = {
+    employeeName: 'Priya Sharma',
+    totalTask: 1,
+    totalActualTime: 30,
+    tasks: [
+      {
+        ticketId: 'NR-204',
+        description: 'Refined mobile table layout',
+        actualTime: '30',
+        status: 'Done',
+      },
+    ],
+  };
+
+  const docData = generateGoogleDocText(report);
+  const boldSlices = docData.boldRanges.map((r) => docData.text.slice(r.start, r.end));
+  assert.deepEqual(boldSlices, [
+    "PRIYA SHARMA's Task",
+    '1- NR-204:',
+    'Time:',
+    'Status:',
+    'Total Tasks:',
+    'Total Actual Time:',
+  ]);
+
+  const requests = buildGoogleDocsBatchUpdateRequests(15, docData);
+  // 1 insertText + 1 unbold reset + 6 bold ranges = 8 (no duplicated bold loop)
+  assert.equal(requests.length, 8);
+  assert.equal(requests[0].insertText.location.index, 15);
+  assert.equal(requests[2].updateTextStyle.range.startIndex, 15);
+});
+
+test('getGoogleDocumentEndIndex supports tabbed and standard Docs payloads', () => {
+  assert.equal(
+    getGoogleDocumentEndIndex({
+      tabs: [{ documentTab: { body: { content: [{ endIndex: 10 }, { endIndex: 42 }] } } }],
+    }),
+    42
+  );
+  assert.equal(
+    getGoogleDocumentEndIndex({
+      body: { content: [{ endIndex: 1 }, { endIndex: 18 }] },
+    }),
+    18
+  );
+  assert.equal(getGoogleDocumentEndIndex({}), 1);
+});
+
+test('utility helpers escape HTML, format sizes, and classify statuses', () => {
+  assert.equal(escapeHtml('<b>"x" & \'y\'</b>'), '&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;');
+  assert.equal(formatFileSize(512), '512 B');
+  assert.equal(formatFileSize(2048), '2.0 KB');
+  assert.equal(getStatusVariant('Done'), 'success');
+  assert.equal(getStatusVariant('In Progress'), 'warning');
+  assert.equal(getStatusVariant('Blocked'), 'error');
+});

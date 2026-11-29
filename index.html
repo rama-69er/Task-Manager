@@ -1,31 +1,511 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Team's Task Manager</title>
+    <title>Team's Task Manager — Employee Task Report Generator</title>
     <meta
       name="description"
-      content="Real-time team task management, interactive drag-and-drop Kanban board, employee HTML timesheet extractor, and Google Docs reporting workspace."
+      content="Upload employee HTML task reports, separate Today's and Ad-hoc tasks, calculate time summaries, copy formatted reports, and submit directly to Google Docs."
     />
     <meta property="og:title" content="Team's Task Manager" />
     <meta
       property="og:description"
-      content="Real-time team task management, interactive drag-and-drop Kanban board, employee HTML timesheet extractor, and Google Docs reporting workspace."
+      content="Upload employee HTML task reports, separate Today's and Ad-hoc tasks, calculate time summaries, copy formatted reports, and submit directly to Google Docs."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/png" href="/assets/aistudio/RD_4ef7b3b2.png" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <link rel="stylesheet" href="/style.css" />
+
     <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
   </head>
-  <body class="bg-[#F8FAFC] text-[#0F172A] dark:bg-[#0B1120] dark:text-[#F1F5F9] antialiased">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+
+  <body>
+    <!-- Compact Header -->
+    <header class="app-header">
+      <div class="header-inner">
+        <a href="./index.html" class="brand-lockup" aria-label="Team's Task Manager Home">
+          <img
+            src="/assets/aistudio/RD_4ef7b3b2.png"
+            alt="Team's Task Manager Logo"
+            class="brand-logo"
+            width="36"
+            height="36"
+          />
+          <div class="brand-text">
+            <h1 class="brand-title">Team's Task Manager</h1>
+            <p class="brand-subtitle">Employee Task Report Generator</p>
+          </div>
+        </a>
+
+        <div class="header-right">
+          <div id="headerGoogleStatus" class="header-google-status hidden" aria-live="polite">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <span id="headerGoogleEmail" class="status-email"></span>
+            <button type="button" id="headerDisconnectGoogle" class="header-disconnect-btn">
+              Sign out
+            </button>
+          </div>
+
+          <nav class="header-links" aria-label="Legal navigation">
+            <a href="./privacy-policy.html" class="header-link">Privacy Policy</a>
+            <a href="./terms-of-service.html" class="header-link">Terms of Service</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Single-Page Workflow -->
+    <main class="page-main">
+      <!-- Section A: Upload Task Report -->
+      <section class="card" aria-labelledby="upload-section-heading">
+        <div class="section-header">
+          <div>
+            <h2 id="upload-section-heading" class="section-title">Upload Task Report</h2>
+            <p class="section-desc">
+              Upload an employee HTML task report to extract Today's Tasks, Ad-hoc Tasks, and time totals.
+            </p>
+          </div>
+        </div>
+
+        <input type="file" id="fileInput" accept=".html,.htm,text/html" />
+
+        <div
+          id="fileDropZone"
+          class="file-drop-zone"
+          role="region"
+          aria-label="HTML task report drop zone"
+        >
+          <div class="file-drop-content">
+            <span class="drop-icon-wrap" aria-hidden="true">
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </span>
+            <p class="drop-title">Drag and drop your HTML task report here</p>
+            <p class="drop-hint">Supports .html and .htm employee report files up to 5 MB</p>
+            <label for="fileInput" class="browse-btn">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+              <span>Choose HTML File</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Selected file metadata bar -->
+        <div id="selectedFileBar" class="selected-file-bar hidden">
+          <div class="selected-file-meta">
+            <span class="selected-file-icon" aria-hidden="true">
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+            </span>
+            <div>
+              <div id="fileLabel" class="selected-file-name">Choose HTML File</div>
+              <div class="selected-file-details">
+                <span id="fileSize" class="mono"></span>
+                <span>•</span>
+                <span>HTML Task Report</span>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" id="resetFileBtn" class="btn-reset">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+            <span>Remove / Reset</span>
+          </button>
+        </div>
+
+        <!-- Upload processing progress -->
+        <div id="uploadProgress" class="upload-progress hidden" role="status" aria-live="polite">
+          <span>Reading and extracting task report...</span>
+          <div class="progress-track">
+            <div class="progress-fill"></div>
+          </div>
+        </div>
+
+        <!-- Inline upload error -->
+        <div id="uploadError" class="alert-box alert-error hidden" role="alert">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style="flex-shrink: 0; margin-top: 2px;"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          <span id="uploadErrorMessage"></span>
+        </div>
+
+        <!-- Calm initial workflow guidance (no dummy data) -->
+        <div id="emptyWorkflow" class="empty-workflow">
+          <div class="workflow-step">
+            <span class="step-num">1</span>
+            <div>
+              <h3>Upload Report</h3>
+              <p>Select or drop the employee's exported HTML report file.</p>
+            </div>
+          </div>
+          <div class="workflow-step">
+            <span class="step-num">2</span>
+            <div>
+              <h3>Review Summary</h3>
+              <p>Verify Today's Tasks, Ad-hoc Tasks, statuses, and total minutes.</p>
+            </div>
+          </div>
+          <div class="workflow-step">
+            <span class="step-num">3</span>
+            <div>
+              <h3>Copy or Submit</h3>
+              <p>Copy as formatted HTML/plain text or append directly to Google Docs.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section B: Extracted Report Summary & Task Table -->
+      <section id="result-section" class="card result-section hidden" aria-labelledby="report-section-heading">
+        <div class="section-header" style="margin-bottom: 0;">
+          <div>
+            <h2 id="report-section-heading" class="section-title">Extracted Task Report</h2>
+            <p class="section-desc">
+              Review the extracted task breakdown and time totals before copying or submitting.
+            </p>
+          </div>
+        </div>
+
+        <!-- 6 Summary Cards -->
+        <div id="summaryGrid" class="summary-grid">
+          <div class="summary-card">
+            <div class="summary-card-top">
+              <span class="summary-label">Employee Name</span>
+              <span class="summary-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+              </span>
+            </div>
+            <div id="summaryEmployeeName" class="summary-value"></div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-card-top">
+              <span class="summary-label">Total Tasks</span>
+              <span class="summary-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 11l3 3L22 4"></path>
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                </svg>
+              </span>
+            </div>
+            <div id="summaryTotalTasks" class="summary-value mono"></div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-card-top">
+              <span class="summary-label">Today's Tasks</span>
+              <span class="summary-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                  <line x1="16" y1="2" x2="16" y2="6"></line>
+                  <line x1="8" y1="2" x2="8" y2="6"></line>
+                  <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+              </span>
+            </div>
+            <div id="summaryTodayTasks" class="summary-value mono is-accent"></div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-card-top">
+              <span class="summary-label">Ad-hoc Tasks</span>
+              <span class="summary-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+              </span>
+            </div>
+            <div id="summaryAdhocTasks" class="summary-value mono"></div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-card-top">
+              <span class="summary-label">Total Estimated Time</span>
+              <span class="summary-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+              </span>
+            </div>
+            <div id="summaryEstTime" class="summary-value mono"></div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-card-top">
+              <span class="summary-label">Total Actual Time</span>
+              <span class="summary-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2v4"></path>
+                  <path d="M12 18v4"></path>
+                  <circle cx="12" cy="12" r="6"></circle>
+                </svg>
+              </span>
+            </div>
+            <div id="summaryActTime" class="summary-value mono is-accent"></div>
+          </div>
+        </div>
+
+        <!-- Category Filter Tabs & Task Table -->
+        <div>
+          <div id="tableToolbar" class="table-toolbar">
+            <div class="filter-tabs" role="tablist" aria-label="Filter tasks by category">
+              <button
+                type="button"
+                class="filter-tab active"
+                role="tab"
+                aria-selected="true"
+                data-filter="all"
+              >
+                All (<span id="filterCountAll" class="mono">0</span>)
+              </button>
+              <button
+                type="button"
+                class="filter-tab"
+                role="tab"
+                aria-selected="false"
+                data-filter="today"
+              >
+                Today's Tasks (<span id="filterCountToday" class="mono">0</span>)
+              </button>
+              <button
+                type="button"
+                class="filter-tab"
+                role="tab"
+                aria-selected="false"
+                data-filter="adhoc"
+              >
+                Ad-hoc Tasks (<span id="filterCountAdhoc" class="mono">0</span>)
+              </button>
+            </div>
+
+            <span id="visibleTaskCount" class="table-count mono"></span>
+          </div>
+
+          <div id="result"></div>
+        </div>
+      </section>
+
+      <!-- Section C: Report Actions & Google Docs Submission -->
+      <section id="actions-section" class="card hidden" aria-labelledby="actions-section-heading">
+        <div class="section-header">
+          <div>
+            <h2 id="actions-section-heading" class="section-title">Export &amp; Submit Report</h2>
+            <p class="section-desc">
+              Copy the formatted report to your clipboard or append it directly to the team's Google Document.
+            </p>
+          </div>
+        </div>
+
+        <div class="actions-grid">
+          <!-- Copy Report Panel -->
+          <div class="action-panel">
+            <div>
+              <h3 class="panel-heading">Copy Report</h3>
+              <p class="panel-subtext">
+                Retains employee heading, numbered tasks, time, status, Total Tasks, and Total Actual Time.
+              </p>
+            </div>
+
+            <div class="copy-actions-row">
+              <button type="button" id="copyHtml" class="btn btn-primary hidden">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <span>Copy Formatted HTML</span>
+              </button>
+
+              <button type="button" id="copyText" class="btn btn-secondary hidden">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                  <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+                </svg>
+                <span>Copy Plain Text</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Google Docs Submission Panel -->
+          <div id="google-section" class="action-panel hidden">
+            <div>
+              <h3 class="panel-heading">Google Docs Submission</h3>
+              <p id="googleStatus" class="panel-subtext">
+                Sign in with your Google account to submit this report.
+              </p>
+            </div>
+
+            <div id="google-user" class="google-user-box hidden">
+              <div class="google-user-left">
+                <span id="googleUserAvatar" class="google-avatar" aria-hidden="true">G</span>
+                <div style="min-width: 0;">
+                  <span id="googleUserName" class="google-user-name"></span>
+                  <span id="googleUserEmail" class="google-user-email"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="google-actions-row">
+              <button type="button" id="googleSignIn" class="gsi-material-button">
+                <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                </svg>
+                <span>Sign in with Google</span>
+              </button>
+
+              <button type="button" id="sendToGoogleDocs" class="btn btn-primary hidden">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span>Submit to Google Docs</span>
+              </button>
+            </div>
+
+            <p class="google-note">
+              Your Google session stays in memory and resets automatically when you upload a new report.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <div class="footer-inner">
+        <span>&copy; 2026 Team's Task Manager. Employee Task Report Generator.</span>
+        <div class="footer-links">
+          <a href="./privacy-policy.html">Privacy Policy</a>
+          <a href="./terms-of-service.html">Terms of Service</a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Confirmation Modal for Google Docs Submission -->
+    <div
+      id="confirmModal"
+      class="modal-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirmModalTitle"
+    >
+      <div class="modal-card">
+        <h3 id="confirmModalTitle" class="modal-title">Confirm Google Docs Submission</h3>
+        <p class="modal-body">
+          This will append the formatted task report below to the configured team master Google Document.
+        </p>
+        <div class="modal-summary">
+          <div><strong>Employee:</strong> <span id="confirmEmpName"></span></div>
+          <div><strong>Total Tasks:</strong> <span id="confirmTaskCount" class="mono"></span></div>
+          <div><strong>Total Actual Time:</strong> <span id="confirmActualTime" class="mono"></span></div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="confirmCancelBtn" class="btn btn-secondary">Cancel</button>
+          <button type="button" id="confirmSubmitBtn" class="btn btn-primary">Confirm &amp; Submit</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite">
+      <span class="toast-icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      </span>
+      <span id="toastMessage"></span>
+    </div>
+
+    <script type="module" src="/script.js"></script>
   </body>
 </html>

@@ -1,6 +1,3 @@
-
-import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import { defineConfig } from 'vite';
@@ -10,8 +7,6 @@ export default defineConfig(() => {
 
   return {
     plugins: [
-      react(),
-      tailwindcss(),
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -33,6 +28,16 @@ export default defineConfig(() => {
         },
       },
     ],
+
+    build: {
+      rollupOptions: {
+        input: {
+          main: path.resolve(rootDir, 'index.html'),
+          privacy: path.resolve(rootDir, 'privacy-policy.html'),
+          terms: path.resolve(rootDir, 'terms-of-service.html'),
+        },
+      },
+    },
 
     resolve: {
       alias: {
