@@ -1,5 +1,8 @@
 {
-  "name": "react-example",
+  "engines": {
+    "node": "22.x"
+  },
+  "name": "task-manager",
   "private": true,
   "version": "0.0.0",
   "type": "module",
