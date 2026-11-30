@@ -65,7 +65,8 @@ export function escapeHtml(text) {
 }
 
 export function formatFileSize(bytes) {
-  const size = Number(bytes) || 0;
+  const numeric = Number(bytes);
+  const size = Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : 0;
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(2)} MB`;
@@ -79,7 +80,7 @@ export function formatMinutesLabel(value) {
 }
 
 /**
- * Extracts employee name, tasks, Today/Ad-hoc separation, and time totals
+ * Extracts employee name, tasks, and time totals
  * from a parsed HTML Document (via DOMParser).
  */
 export function extractReportFromDocument(doc) {
@@ -168,21 +169,6 @@ export function extractReportFromDocument(doc) {
       const detailStatus = extractDetail(detailsText, 'Status');
       const status = detailStatus || ticketStatus || 'Done';
 
-      const toggle = row.querySelector('input[type="checkbox"][data-on="Today Task"]');
-      let category = 'adhoc';
-
-      if (toggle) {
-        const isChecked =
-          Boolean(toggle.checked) ||
-          (typeof toggle.hasAttribute === 'function' && toggle.hasAttribute('checked'));
-        category = isChecked ? 'today' : 'adhoc';
-      } else {
-        const rowText = cleanText(row.textContent);
-        if (/Today\s*Task/i.test(rowText)) {
-          category = 'today';
-        }
-      }
-
       const taskDetails = [];
       if (client) taskDetails.push('Client : ' + client);
       if (serviceType) taskDetails.push('Service Type : ' + serviceType);
@@ -199,35 +185,20 @@ export function extractReportFromDocument(doc) {
           estimatedTime,
           actualTime,
           status,
-          category,
         });
       }
     });
   });
 
-  const todayTasks = output.filter((task) => task.category === 'today');
-  const adhocTasks = output.filter((task) => task.category === 'adhoc');
-
   const totalActualTime = calculateTaskTime(output, 'actualTime');
   const totalEstimatedTime = calculateTaskTime(output, 'estimatedTime');
-  const todayTotalTime = calculateTaskTime(todayTasks, 'actualTime');
-  const adhocActualTime = calculateTaskTime(adhocTasks, 'actualTime');
-  const adhocEstimatedTime = calculateTaskTime(adhocTasks, 'estimatedTime');
 
   return {
     employeeName,
     tasks: output,
-    todayTasks,
-    adhocTasks,
     totalTask: output.length,
-    todayTotalTime,
     totalActualTime,
     totalEstimatedTime,
-    adhocSummary: {
-      totalTask: adhocTasks.length,
-      estimatedTime: adhocEstimatedTime,
-      actualTime: adhocActualTime,
-    },
   };
 }
 

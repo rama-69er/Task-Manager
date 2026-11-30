@@ -74,21 +74,18 @@ test('generateEmailHtml and generateEmailText omit serial numbering, retain dupl
       description: 'Fixed checkout webhook retries',
       actualTime: '40',
       status: 'Closed',
-      category: 'today',
     },
     {
       ticketId: 'EDU 628967',
       description: 'Fixed checkout webhook retries',
       actualTime: '20',
       status: 'Closed',
-      category: 'today',
     },
     {
       ticketId: 'Prince Public School Budh Vihar',
       description: 'Updated form <script>alert(1)</script>',
       actualTime: '30',
       status: 'In Progress',
-      category: 'adhoc',
     },
   ];
 
@@ -209,10 +206,15 @@ test('getGoogleDocumentEndIndex supports tabbed and standard Docs payloads', () 
   assert.equal(getGoogleDocumentEndIndex({}), 1);
 });
 
-test('utility helpers escape HTML, format sizes, and classify statuses', () => {
+test('utility helpers escape HTML, format exact file sizes, and classify statuses', () => {
   assert.equal(escapeHtml('<b>"x" & \'y\'</b>'), '&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;');
+  assert.equal(formatFileSize(0), '0 B');
+  assert.equal(formatFileSize(-5), '0 B');
+  assert.equal(formatFileSize(59), '59 B');
   assert.equal(formatFileSize(512), '512 B');
+  assert.equal(formatFileSize(1024), '1.0 KB');
   assert.equal(formatFileSize(2048), '2.0 KB');
+  assert.equal(formatFileSize(458752), '448.0 KB');
   assert.equal(getStatusVariant('Done'), 'success');
   assert.equal(getStatusVariant('In Progress'), 'warning');
   assert.equal(getStatusVariant('Blocked'), 'error');

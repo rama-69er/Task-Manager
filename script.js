@@ -45,7 +45,7 @@ $(document).ready(function () {
 
   // Report UI state
   let currentReport = null;
-  let currentCategoryFilter = 'all';
+  let uploadRequestId = 0;
   let isSending = false;
   let toastTimer = null;
 
@@ -128,15 +128,17 @@ $(document).ready(function () {
 
   $('#fileInput').on('change', function (e) {
     const file = e.target.files && e.target.files[0];
+    // Reset native input immediately so re-selecting a modified file with the same name always fires change
+    $('#fileInput').val('');
     processSelectedFile(file);
   });
 
   function processSelectedFile(file) {
+    const requestId = ++uploadRequestId;
     clearUploadError();
 
     // Preserve persistent Firebase login across uploads — only reset report state
     currentReport = null;
-    currentCategoryFilter = 'all';
 
     if (!file) {
       resetInterfaceToEmpty();
@@ -144,23 +146,24 @@ $(document).ready(function () {
     }
 
     if (!/\.html?$/i.test(file.name)) {
+      resetInterfaceToEmpty();
       showUploadError(
         'Unsupported file format. Please upload an employee task report with a .html or .htm extension.'
       );
       showToast('Please select a valid .html or .htm file.', 'error');
-      $('#fileInput').val('');
       return;
     }
 
     if (file.size > MAX_FILE_BYTES) {
+      resetInterfaceToEmpty();
       showUploadError('This file exceeds the 5 MB limit. Please upload a standard HTML timesheet.');
       showToast('File is too large to process.', 'error');
-      $('#fileInput').val('');
       return;
     }
 
+    const reportedBytes = Number.isFinite(file.size) ? file.size : 0;
     $('#fileLabel').text(file.name);
-    $('#fileSize').text(formatFileSize(file.size));
+    $('#fileSize').text(formatFileSize(reportedBytes));
     $('#selectedFileBar').removeClass('hidden');
     $('#fileDropZone').addClass('is-compact');
     $('#uploadProgress').removeClass('hidden');
@@ -168,8 +171,18 @@ $(document).ready(function () {
     const reader = new FileReader();
 
     reader.onload = function (event) {
+      if (requestId !== uploadRequestId) return;
+
       try {
-        const html = String(event.target.result || '');
+        const buffer = event.target.result;
+        const actualByteLength =
+          buffer instanceof ArrayBuffer ? buffer.byteLength : reportedBytes;
+        $('#fileSize').text(formatFileSize(actualByteLength));
+
+        const html =
+          buffer instanceof ArrayBuffer
+            ? new TextDecoder('utf-8').decode(buffer)
+            : String(buffer || '');
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
         const report = extractReportFromDocument(doc);
@@ -195,23 +208,26 @@ $(document).ready(function () {
         showUploadError('Could not read the uploaded HTML report. Please verify the file and try again.');
         showToast('Failed to parse the uploaded HTML file.', 'error');
       } finally {
-        $('#uploadProgress').addClass('hidden');
+        if (requestId === uploadRequestId) {
+          $('#uploadProgress').addClass('hidden');
+        }
       }
     };
 
     reader.onerror = function () {
+      if (requestId !== uploadRequestId) return;
       $('#uploadProgress').addClass('hidden');
       showUploadError('Unable to read the selected file. Please try selecting it again.');
       showToast('Error reading file.', 'error');
     };
 
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   }
 
   $('#resetFileBtn').on('click', function () {
+    uploadRequestId++;
     $('#fileInput').val('');
     currentReport = null;
-    currentCategoryFilter = 'all';
     clearUploadError();
     resetInterfaceToEmpty();
     showToast('Uploaded report cleared.', 'success');
@@ -266,21 +282,8 @@ $(document).ready(function () {
     const files = e.originalEvent.dataTransfer && e.originalEvent.dataTransfer.files;
     if (!files || !files.length) return;
 
-    const file = files[0];
-    if (!/\.html?$/i.test(file.name)) {
-      showUploadError('Unsupported file format. Please drop a .html or .htm file.');
-      showToast('Please drop an HTML file.', 'error');
-      return;
-    }
-
-    try {
-      const dataTransfer = new DataTransfer();
-      dataTransfer.items.add(file);
-      $('#fileInput')[0].files = dataTransfer.files;
-      $('#fileInput').trigger('change');
-    } catch {
-      processSelectedFile(file);
-    }
+    $('#fileInput').val('');
+    processSelectedFile(files[0]);
   });
 
   $fileDropZone.on('click', function (e) {
@@ -314,21 +317,13 @@ $(document).ready(function () {
     $('#summaryGrid').removeClass('hidden');
     $('#tableToolbar').removeClass('hidden');
 
-    // Update 6 summary cards
+    // Update 4 summary cards
     $('#summaryEmployeeName').text(report.employeeName || 'Not Available');
     $('#summaryTotalTasks').text(String(report.totalTask));
-    $('#summaryTodayTasks').text(String(report.todayTasks.length));
-    $('#summaryAdhocTasks').text(String(report.adhocTasks.length));
     $('#summaryEstTime').text(formatMinutesLabel(report.totalEstimatedTime));
     $('#summaryActTime').text(formatMinutesLabel(report.totalActualTime));
 
-    // Update category filter tab counts
-    $('#filterCountAll').text(String(report.totalTask));
-    $('#filterCountToday').text(String(report.todayTasks.length));
-    $('#filterCountAdhoc').text(String(report.adhocTasks.length));
-
-    setActiveFilterTab('all');
-    renderTaskTable(report.tasks, 'all');
+    renderTaskTable(report.tasks);
 
     // Wire Copy Formatted HTML (clean formatted HTML without serial numbering)
     const emailHtml = generateEmailHtml(report.employeeName, report.tasks);
@@ -350,22 +345,13 @@ $(document).ready(function () {
     renderAuthState();
   }
 
-  function renderTaskTable(allTasks, filter) {
-    const filtered =
-      filter === 'today'
-        ? allTasks.filter((t) => t.category === 'today')
-        : filter === 'adhoc'
-          ? allTasks.filter((t) => t.category === 'adhoc')
-          : allTasks;
-
+  function renderTaskTable(tasks) {
     $('#visibleTaskCount').text(
-      'Showing ' + filtered.length + ' of ' + allTasks.length + (allTasks.length === 1 ? ' task' : ' tasks')
+      'Showing ' + tasks.length + (tasks.length === 1 ? ' task' : ' tasks')
     );
 
-    if (!filtered.length) {
-      $('#result').html(
-        '<div class="no-result">No tasks in this category for the uploaded report.</div>'
-      );
+    if (!tasks.length) {
+      $('#result').html('<div class="no-result">No tasks found in the uploaded report.</div>');
       return;
     }
 
@@ -378,13 +364,11 @@ $(document).ready(function () {
     html += '<th class="num-col">Estimated Time</th>';
     html += '<th class="num-col">Actual Time</th>';
     html += '<th>Status</th>';
-    html += '<th>Category</th>';
     html += '</tr></thead>';
     html += '<tbody>';
 
-    filtered.forEach(function (task) {
+    tasks.forEach(function (task) {
       const statusVariant = getStatusVariant(task.status);
-      const isToday = task.category === 'today';
 
       html += '<tr>';
       html += '<td class="ticket-cell mono">' + escapeHtml(task.ticketId || '—') + '</td>';
@@ -431,34 +415,11 @@ $(document).ready(function () {
         escapeHtml(task.status || 'Done') +
         '</span></td>';
 
-      html +=
-        '<td><span class="category-tag ' +
-        (isToday ? 'category-today' : 'category-adhoc') +
-        '">' +
-        (isToday ? "Today's Task" : 'Ad-hoc Task') +
-        '</span></td>';
-
       html += '</tr>';
     });
 
     html += '</tbody></table></div>';
     $('#result').html(html);
-  }
-
-  $('.filter-tab').on('click', function () {
-    const nextFilter = $(this).data('filter') || 'all';
-    currentCategoryFilter = nextFilter;
-    setActiveFilterTab(nextFilter);
-    if (currentReport) {
-      renderTaskTable(currentReport.tasks, nextFilter);
-    }
-  });
-
-  function setActiveFilterTab(filter) {
-    $('.filter-tab').each(function () {
-      const active = $(this).data('filter') === filter;
-      $(this).toggleClass('active', active).attr('aria-selected', String(active));
-    });
   }
 
   /* ------------------------------------ Firebase Persistent Sign-In & Sign-Out ------------------------------------ */
